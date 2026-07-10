@@ -1,0 +1,54 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader title="Stats" description="Platform-wide totals across every indexed campaign." />
+
+## TypeScript types
+
+```typescript
+interface PlatformStats {
+  total_campaigns: number;
+  active_campaigns: number;
+  completed_campaigns: number;   // includes campaigns that reached "funded" or "completed"
+  failed_campaigns: number;
+  total_raised: string;          // stroops, decimal string, summed across all campaigns
+  total_backers: number;         // unique contributor addresses across the whole platform
+  total_contributions: number;   // total count of individual contribution events
+}
+```
+
+## `GET /stats`
+
+<ApiEndpoint
+  method="GET"
+  path="/stats"
+  description="Aggregate counts and totals for the whole platform. Returns a single PlatformStats object."
+/>
+
+**Query parameters:** none.
+
+```bash
+curl https://api.stellarfund.io/stats
+```
+
+```json
+{
+  "total_campaigns": 128,
+  "active_campaigns": 41,
+  "completed_campaigns": 76,
+  "failed_campaigns": 11,
+  "total_raised": "48210500000000",
+  "total_backers": 2734,
+  "total_contributions": 5602
+}
+```
+
+**Errors:** none — always returns `200` with current totals, even if there are zero
+campaigns indexed yet.
+
+<CalloutBox type="note">
+  `completed_campaigns` counts campaigns in either the `funded` or `completed`
+  [status](/docs/api/campaigns#typescript-types) — i.e. campaigns that hit their goal,
+  whether or not every milestone has been approved yet. If you need the stricter "fully
+  delivered" count, filter [`GET /campaigns`](/docs/api/campaigns#get-campaigns) for
+  `status === "completed"` yourself.
+</CalloutBox>

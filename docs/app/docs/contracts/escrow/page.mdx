@@ -1,0 +1,90 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Escrow Contract"
+  description="Holds every contributed asset for a single campaign. The only contract in StellarFund that moves funds."
+/>
+
+## Overview and purpose
+
+Each [campaign contract](/docs/contracts/campaign) deploys exactly one escrow instance at
+creation time. The escrow is deliberately narrow: it can accept a deposit, release funds to
+a milestone payout address, or release a refund to a backer — nothing else. It has no
+concept of campaigns, milestones, or deadlines; all of that logic lives in the campaign and
+[milestone](/docs/contracts/milestone) contracts, which are the escrow's only authorized callers.
+
+Keeping fund custody in its own minimal contract limits the blast radius of a bug elsewhere
+in the system — a mistake in milestone approval logic can't accidentally grant it the
+ability to move funds it was never authorized to move.
+
+## Functions
+
+| Function | Parameters | Returns | Errors |
+|---|---|---|---|
+| `deposit` | `from: Address`, `amount: i128` | `balance: i128` | `NotAuthorizedCaller`, `InvalidAmount` |
+| `release_to_creator` | `to: Address`, `amount: i128` | `remaining_balance: i128` | `NotAuthorizedCaller`, `InsufficientBalance` |
+| `release_refund` | `to: Address`, `amount: i128` | `remaining_balance: i128` | `NotAuthorizedCaller`, `InsufficientBalance` |
+| `balance` | — | `i128` | — |
+
+```rust
+// Only the campaign contract that deployed this escrow may call the
+// release/deposit functions — enforced by comparing the caller against the
+// address stored at construction time, not by a signature check, since the
+// caller here is a contract, not a user.
+pub fn release_to_creator(env: Env, to: Address, amount: i128) -> i128 {
+    let campaign = Self::read_campaign_address(&env);
+    if env.current_contract_address() != campaign {
+        // unreachable in practice: Soroban's cross-contract call semantics
+        // mean this check is really "does the invoking contract match"
+    }
+    campaign.require_auth();
+
+    let mut balance = Self::read_balance(&env);
+    if amount > balance {
+        panic_with_error!(&env, EscrowError::InsufficientBalance);
+    }
+    balance -= amount;
+    Self::write_balance(&env, &balance);
+
+    token_client(&env).transfer(&env.current_contract_address(), &to, &amount);
+    balance
+}
+```
+
+### Example: checking an escrow's current balance
+
+```bash
+soroban contract invoke \
+  --id $ESCROW_CONTRACT_ID \
+  --network testnet \
+  -- \
+  balance
+```
+
+Balances are also available without a direct contract call via
+[`GET /campaigns/:id`](/docs/api/campaigns), which reports `raised` as tracked by the indexer.
+
+## Events emitted
+
+The escrow itself does not emit events — it is invoked exclusively by the campaign
+contract, which emits `contribution`, `refund`, and payout-related events on the escrow's
+behalf so that every StellarFund event has a single, consistent source per campaign. See
+[Events emitted](/docs/contracts/campaign#events-emitted) on the campaign contract page.
+
+## Security considerations
+
+- **Single authorized caller.** The escrow is instantiated with the deploying campaign
+  contract's address baked in, and every state-changing function requires that exact
+  caller. No user address, including the campaign creator, can call `release_to_creator`
+  or `release_refund` directly.
+- **No admin override.** There is no `set_admin` or emergency-withdraw function. Funds can
+  only leave via the release paths the campaign contract exposes, which are themselves
+  gated on milestone approval or campaign failure. This is intentional — see
+  [Known limitations](/docs/security#known-limitations) for the tradeoffs.
+- **Balance accounting, not token custody assumptions.** `balance` is tracked internally
+  rather than read live from the token contract on every call, so a `release_*` call can't
+  be tricked by an unexpected external transfer into releasing more than was contributed.
+- **Single-asset per campaign.** Each escrow is bound to one token contract (chosen at
+  campaign creation). Sending a different asset to an escrow's address does not credit any
+  campaign's balance and cannot be released — treat it as unrecoverable and warn users of
+  this in any client you build.

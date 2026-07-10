@@ -1,0 +1,63 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-white text-slate-800 antialiased dark:bg-slate-950 dark:text-slate-200;
+  }
+}
+
+@layer components {
+  .prose-docs {
+    @apply max-w-none;
+  }
+
+  .prose-docs h2 {
+    @apply mb-4 mt-10 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white;
+  }
+
+  .prose-docs h3 {
+    @apply mb-3 mt-8 text-xl font-semibold tracking-tight text-slate-900 dark:text-white;
+  }
+
+  .prose-docs p {
+    @apply my-4 leading-relaxed text-slate-700 dark:text-slate-300;
+  }
+
+  .prose-docs ul {
+    @apply my-4 list-disc space-y-1.5 pl-6 text-slate-700 dark:text-slate-300;
+  }
+
+  .prose-docs ol {
+    @apply my-4 list-decimal space-y-1.5 pl-6 text-slate-700 dark:text-slate-300;
+  }
+
+  .prose-docs a {
+    @apply font-medium text-brand-600 underline decoration-brand-300 underline-offset-2 hover:text-brand-700 dark:text-brand-400 dark:decoration-brand-700;
+  }
+
+  .prose-docs table {
+    @apply my-6 w-full border-collapse text-sm;
+  }
+
+  .prose-docs th {
+    @apply border border-slate-200 bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300;
+  }
+
+  .prose-docs td {
+    @apply border border-slate-200 px-3 py-2 align-top text-slate-700 dark:border-slate-800 dark:text-slate-300;
+  }
+
+  .prose-docs code:not(pre code) {
+    @apply rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.85em] text-brand-700 dark:bg-slate-800 dark:text-brand-300;
+  }
+
+  .prose-docs blockquote {
+    @apply border-l-4 border-slate-300 pl-4 italic text-slate-600 dark:border-slate-700 dark:text-slate-400;
+  }
+}

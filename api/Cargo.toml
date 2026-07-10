@@ -1,0 +1,27 @@
+[package]
+name = "stellar-crowdfund-api"
+version = "0.1.0"
+edition = "2021"
+description = "REST API that indexes StellarFund crowdfunding campaign activity from the Stellar network"
+license = "MIT"
+
+[[bin]]
+name = "stellar-crowdfund-api"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.7", features = ["json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }
+tower = "0.5"
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "1"
+anyhow = "1"
+dotenvy = "0.15"
+stellar-xdr = { version = "21.2.0", features = ["curr", "base64"] }
+stellar-strkey = "0.0.18"

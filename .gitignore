@@ -1,0 +1,21 @@
+# Rust (api/)
+/api/target/
+/api/.env
+**/*.rs.bk
+*.pdb
+
+# Node / Next.js (docs/)
+/docs/node_modules/
+/docs/.next/
+/docs/out/
+/docs/next-env.d.ts
+/docs/.env*.local
+
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Local Claude Code settings
+.claude/

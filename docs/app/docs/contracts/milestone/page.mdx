@@ -1,0 +1,114 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Milestone Contract"
+  description="Tracks a campaign's milestone schedule and gates payouts on reviewer approval."
+/>
+
+## Overview and purpose
+
+Deployed alongside the [escrow](/docs/contracts/escrow) by each
+[campaign contract](/docs/contracts/campaign), the milestone contract stores the milestone
+schedule set at campaign creation (title, description, and payout amount per milestone) and
+enforces the approval workflow: a creator submits proof, a designated **reviewer** — an
+address chosen by the creator at creation time, separate from the creator's own key —
+approves or rejects it.
+
+Approval is the only thing that authorizes a payout: the milestone contract calls back into
+its campaign contract's `release_milestone_payout`, which is itself the only function
+authorized to trigger `escrow.release_to_creator`. Neither the creator nor the reviewer can
+move funds directly.
+
+<CalloutBox type="note">
+  Requiring a reviewer distinct from the creator is a v1 design choice, not a protocol
+  requirement — see [Known limitations](/docs/security#known-limitations) for the
+  centralization tradeoff this introduces and where a decentralized-vote model could replace it.
+</CalloutBox>
+
+## Functions
+
+| Function | Parameters | Returns | Errors |
+|---|---|---|---|
+| `submit_proof` | `creator: Address`, `index: u32`, `proof_uri: String` | — | `NotAuthorized`, `InvalidIndex`, `AlreadySubmitted` |
+| `approve_milestone` | `reviewer: Address`, `index: u32` | `amount_released: i128` | `NotAuthorized`, `NotSubmitted`, `AlreadyApproved` |
+| `reject_milestone` | `reviewer: Address`, `index: u32`, `reason: String` | — | `NotAuthorized`, `NotSubmitted` |
+| `get_milestones` | — | `Vec<MilestoneState>` | — |
+
+```rust
+pub fn approve_milestone(env: Env, reviewer: Address, index: u32) -> i128 {
+    reviewer.require_auth();
+    let mut milestone = Self::read_milestone(&env, index);
+    if reviewer != Self::read_reviewer(&env) {
+        panic_with_error!(&env, MilestoneError::NotAuthorized);
+    }
+    if milestone.status != MilestoneStatus::Submitted {
+        panic_with_error!(&env, MilestoneError::NotSubmitted);
+    }
+
+    milestone.status = MilestoneStatus::Approved;
+    Self::write_milestone(&env, index, &milestone);
+
+    let campaign = campaign_client(&env);
+    let amount_released = campaign.release_milestone_payout(&index);
+
+    env.events().publish(
+        (Symbol::new(&env, "milestone_approved"), Self::campaign_id(&env)),
+        (index, reviewer, amount_released),
+    );
+    amount_released
+}
+```
+
+### Example: submitting milestone proof
+
+```bash
+soroban contract invoke \
+  --id $MILESTONE_CONTRACT_ID \
+  --source creator \
+  --network testnet \
+  -- \
+  submit_proof \
+  --creator $CREATOR_ADDRESS \
+  --index 0 \
+  --proof_uri "ipfs://bafybeigd.../permits-and-design.pdf"
+```
+
+### Example: approving a milestone
+
+```bash
+soroban contract invoke \
+  --id $MILESTONE_CONTRACT_ID \
+  --source reviewer \
+  --network testnet \
+  -- \
+  approve_milestone \
+  --reviewer $REVIEWER_ADDRESS \
+  --index 0
+```
+
+## Events emitted
+
+| Event | Topics | Data | Emitted when |
+|---|---|---|---|
+| `milestone_approved` | `["milestone_approved", campaign_id]` | `{ milestone_index, approved_by, amount_released }` | The reviewer approves a submitted milestone and its payout is released |
+| `milestone_rejected` | `["milestone_rejected", campaign_id]` | `{ milestone_index, reviewer, reason }` | The reviewer rejects a submitted milestone |
+
+A rejection transitions the whole campaign to `Failed`, which unlocks
+[refunds](/docs/contracts/campaign#functions) for all backers rather than only withholding
+the single milestone's payout — see [Best practices for campaign creators](/docs/security#best-practices-for-campaign-creators)
+for how to structure milestones so a single rejection doesn't feel disproportionate.
+
+## Security considerations
+
+- **Reviewer is a trusted role.** The reviewer key can block or approve payouts and must be
+  chosen carefully by the creator at campaign creation — it cannot be changed later. Treat
+  reviewer compromise the same as you would treat compromise of the creator's own key.
+- **Approval is one-way.** Once `approve_milestone` releases funds, there is no `revoke`
+  function — this is intentional (funds have already left the escrow) but means a mistaken
+  approval cannot be undone on-chain.
+- **Index-bounded.** `submit_proof` and `approve_milestone` validate `index` against the
+  milestone count fixed at creation; there is no way to add milestones after the campaign
+  starts, which prevents a creator from inflating the payout schedule post-hoc.
+- **Proof storage is off-chain.** `proof_uri` is stored as an opaque string (typically an
+  IPFS or HTTPS URI) and is not validated by the contract. Reviewers are responsible for
+  checking the linked content actually substantiates the milestone before approving.

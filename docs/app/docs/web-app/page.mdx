@@ -1,0 +1,99 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Web App Guide"
+  description="Walkthroughs for the reference StellarFund web app: connecting a wallet, creating a campaign, backing one, and managing milestones."
+/>
+
+<CalloutBox type="note">
+  This page describes the reference web app's UI flows. Everything it does is a thin
+  wrapper around the contract functions documented under [Contracts](/docs/contracts/registry)
+  — if you're building your own frontend instead of using this one, see the
+  [Integration Guide](/docs/integration) for the same flows from a developer's perspective.
+</CalloutBox>
+
+## Connecting Freighter Wallet
+
+1. Install the [Freighter](https://www.freighter.app/) browser extension and create or
+   import a wallet.
+2. In the web app, click **Connect Wallet** in the top-right corner.
+3. Freighter will prompt you to approve the connection. Approve it.
+4. Confirm the network shown next to your address matches the campaign you're about to
+   interact with — the web app reads Freighter's active network and will warn you if it
+   doesn't match the API/contract network it's configured for. See
+   [Network guide: Testnet vs Mainnet](/docs/getting-started#network-guide-testnet-vs-mainnet).
+
+If Freighter is not installed, the **Connect Wallet** button links to the install page
+instead of prompting a connection.
+
+## Creating a Campaign Step by Step
+
+1. Click **Start a Campaign** (visible once a wallet is connected).
+2. Fill in the campaign form:
+   - **Title** and **description**.
+   - **Funding goal**, in XLM (converted to stroops before submission).
+   - **Deadline**, a calendar date; the app converts it to a Unix timestamp.
+   - **Milestones** — add one or more, each with a title, description, and payout amount.
+     The amounts must sum to the funding goal; the form validates this before submission.
+   - **Reviewer address** — the Stellar address that will approve or reject milestone
+     proofs for this campaign. See [Milestone contract](/docs/contracts/milestone#overview-and-purpose)
+     for why this is a separate role from the creator.
+3. Click **Review**, check the summary, then **Create Campaign**.
+4. Freighter opens with the `create_campaign` transaction. Sign it.
+5. Once the transaction confirms, the app redirects to the new campaign's page. It may
+   take up to ~10 seconds to show up in [`GET /campaigns`](/docs/api/campaigns#get-campaigns),
+   since that's the indexer's poll interval.
+
+<CalloutBox type="warning" title="Double-check before signing">
+  Campaign parameters — goal, deadline, and the milestone schedule — are immutable after
+  creation. See [Registry security considerations](/docs/contracts/registry#security-considerations).
+</CalloutBox>
+
+## Backing a Project
+
+1. Open a campaign's page and enter a contribution amount in the **Back this campaign** panel.
+2. Click **Contribute**. Freighter opens with the `contribute` transaction, sending funds
+   directly to the campaign's [escrow contract](/docs/contracts/escrow) — the web app never
+   custodies funds.
+3. Sign the transaction in Freighter.
+4. The page optimistically shows your contribution immediately; the authoritative total
+   updates once the indexer picks up the transaction (again, up to ~10 seconds).
+
+You can review everything you've backed at any time on the **My Contributions** page,
+which is a thin UI over [`GET /backers/:address`](/docs/api/backers).
+
+## Submitting Milestone Proof (Creator)
+
+Only available to the connected wallet if it matches the campaign's `creator` address, and
+only once the campaign has reached its funding goal (`status: "funded"` or later).
+
+1. From your campaign's **Manage** page, find the next `pending` milestone.
+2. Click **Submit Proof**.
+3. Provide a `proof_uri` — a link to whatever substantiates the milestone (a report, photos,
+   an invoice, a GitHub release). The reference app uploads files to IPFS and fills this in
+   for you, but any URI works, including a plain HTTPS link.
+4. Click **Submit**. Freighter opens with the `submit_proof` transaction. Sign it.
+5. The milestone's status becomes `submitted` and stays there until the campaign's
+   reviewer calls `approve_milestone` or `reject_milestone` — the web app does not expose
+   the reviewer's approval UI to the creator, since the creator isn't authorized to approve
+   their own milestones. See [Milestone functions](/docs/contracts/milestone#functions).
+
+## Claiming a Refund
+
+Available once a campaign's `status` is `failed` — either because the deadline passed
+without reaching the goal, or because the reviewer rejected a milestone.
+
+1. Open the campaign page. If you contributed and the campaign is `failed`, a
+   **Claim Refund** panel appears showing the amount you're owed.
+2. Click **Claim Refund**. If nobody has called `finalize` yet (which can happen right at
+   the deadline boundary), the web app calls it for you first, then calls `request_refund`.
+3. Sign the transaction(s) in Freighter.
+4. Funds are returned directly from the [escrow contract](/docs/contracts/escrow) to your
+   wallet. There's no processing delay beyond normal Stellar confirmation time — this isn't
+   routed through StellarFund in any way.
+
+<CalloutBox type="tip">
+  Refunds are per-backer and must be claimed individually — see
+  [Campaign security considerations](/docs/contracts/campaign#security-considerations) for why.
+  If you backed a campaign from multiple addresses, claim from each one separately.
+</CalloutBox>

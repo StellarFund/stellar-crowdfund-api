@@ -1,0 +1,110 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Campaign Contract"
+  description="One instance per campaign. Owns the campaign's escrow and milestone tracker and is the entry point for contributing, refunding, and finalizing."
+/>
+
+## Overview and purpose
+
+A campaign contract is deployed by the [registry](/docs/contracts/registry) once per
+campaign, via `create_campaign`. It coordinates two child pieces it also deploys:
+
+- An [Escrow](/docs/contracts/escrow) instance, which is the only thing that actually
+  holds the contributed asset.
+- A [Milestone](/docs/contracts/milestone) tracker, which records the milestone schedule
+  and approval state.
+
+Backers and creators never call the escrow or milestone contracts directly — the campaign
+contract is the public interface, and it forwards calls to its children after checking the
+campaign's current state (`Active`, `Funded`, `Failed`, `Completed`).
+
+## Functions
+
+| Function | Parameters | Returns | Errors |
+|---|---|---|---|
+| `contribute` | `backer: Address`, `amount: i128` | `total_raised: i128` | `CampaignClosed`, `InvalidAmount`, `DeadlinePassed` |
+| `finalize` | — (permissionless) | `status: CampaignStatus` | `AlreadyFinalized` |
+| `request_refund` | `backer: Address` | `amount_refunded: i128` | `NotAuthorized`, `CampaignNotFailed`, `NothingToRefund` |
+| `submit_milestone_proof` | `creator: Address`, `index: u32`, `proof_uri: String` | — | `NotAuthorized`, `CampaignNotFunded`, `InvalidMilestoneIndex` |
+| `get_state` | — | `CampaignState { goal, raised, status, deadline, milestones }` | — |
+
+```rust
+pub fn contribute(env: Env, backer: Address, amount: i128) -> i128 {
+    backer.require_auth();
+    let mut state = Self::read_state(&env);
+    if state.status != CampaignStatus::Active {
+        panic_with_error!(&env, CampaignError::CampaignClosed);
+    }
+    if env.ledger().timestamp() > state.deadline {
+        panic_with_error!(&env, CampaignError::DeadlinePassed);
+    }
+    if amount <= 0 {
+        panic_with_error!(&env, CampaignError::InvalidAmount);
+    }
+
+    escrow_client(&env).deposit(&backer, &amount);
+    state.raised += amount;
+    Self::write_state(&env, &state);
+
+    env.events().publish(
+        (Symbol::new(&env, "contribution"), state.campaign_id.clone()),
+        (backer, amount, state.raised),
+    );
+    state.raised
+}
+```
+
+### Example: contributing with the Soroban CLI
+
+```bash
+soroban contract invoke \
+  --id $CAMPAIGN_CONTRACT_ID \
+  --source backer \
+  --network testnet \
+  -- \
+  contribute \
+  --backer $BACKER_ADDRESS \
+  --amount 100000000
+```
+
+### Example: requesting a refund after a failed campaign
+
+```bash
+soroban contract invoke \
+  --id $CAMPAIGN_CONTRACT_ID \
+  --source backer \
+  --network testnet \
+  -- \
+  request_refund \
+  --backer $BACKER_ADDRESS
+```
+
+`request_refund` only succeeds once the campaign has been `finalize`d as `Failed` — see
+[Claiming a Refund](/docs/web-app#claiming-a-refund) for the web app flow, which calls
+`finalize` automatically if the deadline has passed and no one has finalized yet.
+
+## Events emitted
+
+| Event | Topics | Data | Emitted when |
+|---|---|---|---|
+| `contribution` | `["contribution", campaign_id]` | `{ backer, amount, total_raised }` | A contribution is accepted |
+| `refund` | `["refund", campaign_id]` | `{ backer, amount }` | A backer successfully claims a refund |
+| `milestone_submitted` | `["milestone_submitted", campaign_id]` | `{ milestone_index, proof_uri }` | The creator submits proof for a milestone |
+| `campaign_status_changed` | `["campaign_status_changed", campaign_id]` | `{ status }` | `finalize` transitions the campaign to `Funded` or `Failed`, or the last milestone is approved (`Completed`) |
+
+## Security considerations
+
+- **No direct fund access.** The campaign contract never holds a balance itself — every
+  deposit and payout is delegated to its [escrow](/docs/contracts/escrow) instance, which
+  only accepts calls from this campaign contract's address. See
+  [Auth model across all contracts](/docs/security#auth-model-across-all-contracts).
+- **Deadline enforcement is on-chain.** `contribute` checks `env.ledger().timestamp()`
+  against the deadline set at creation, so contributions can't land after the deadline even
+  if a client submits the transaction late.
+- **`finalize` is permissionless by design.** Anyone can call it once the deadline has
+  passed — this avoids a griefing scenario where a creator refuses to finalize a failed
+  campaign to delay refunds indefinitely.
+- **Refunds are pull, not push.** `request_refund` must be called by each backer
+  individually; the contract never iterates over all backers and sends funds unprompted,
+  which avoids unbounded-gas-cost patterns and reentrancy surface.

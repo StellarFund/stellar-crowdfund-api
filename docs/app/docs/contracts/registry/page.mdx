@@ -1,0 +1,110 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Registry Contract"
+  description="The factory and directory contract: every campaign starts here."
+/>
+
+## Overview and purpose
+
+The registry is the single entry point for creating a campaign. It doesn't hold funds and
+it doesn't run milestone logic — its only jobs are:
+
+1. Deploy a new **campaign contract** instance (which in turn owns an escrow and a
+   milestone tracker) for every `create_campaign` call.
+2. Keep a directory mapping campaign IDs to their deployed contract addresses, so anyone —
+   the [indexer](/docs/api/overview), the web app, a third-party integration — can discover
+   campaigns without re-scanning the whole ledger.
+
+All fund custody lives in the [Escrow contract](/docs/contracts/escrow); all approval logic
+lives in the [Milestone contract](/docs/contracts/milestone). The [Campaign contract](/docs/contracts/campaign)
+ties those two together for a single campaign instance.
+
+## Functions
+
+| Function | Parameters | Returns | Errors |
+|---|---|---|---|
+| `create_campaign` | `creator: Address`, `title: String`, `description: String`, `goal: i128`, `deadline: u64`, `milestones: Vec<MilestoneInput>` | `campaign_id: Symbol` | `InvalidGoal`, `InvalidDeadline`, `TooManyMilestones` |
+| `get_campaign` | `campaign_id: Symbol` | `Address` (the campaign contract's address) | `CampaignNotFound` |
+| `list_campaigns` | — | `Vec<Symbol>` | — |
+| `set_admin` | `new_admin: Address` | — | `NotAuthorized` |
+| `pause_creation` | `paused: bool` | — | `NotAuthorized` |
+
+```rust
+// create_campaign requires auth from `creator` and reverts if the registry
+// is paused, the goal is non-positive, or the deadline is not in the future.
+pub fn create_campaign(
+    env: Env,
+    creator: Address,
+    title: String,
+    description: String,
+    goal: i128,
+    deadline: u64,
+    milestones: Vec<MilestoneInput>,
+) -> Symbol {
+    creator.require_auth();
+    // ... validation, campaign contract deployment, directory update ...
+}
+```
+
+### Example: creating a campaign with the Soroban CLI
+
+```bash
+soroban contract invoke \
+  --id $REGISTRY_CONTRACT_ID \
+  --source creator \
+  --network testnet \
+  -- \
+  create_campaign \
+  --creator $CREATOR_ADDRESS \
+  --title "Community solar array" \
+  --description "Fund a 10kW array for the community center" \
+  --goal 500000000000 \
+  --deadline 1751328000 \
+  --milestones '[{"title":"Permits + design","amount":150000000000},{"title":"Install","amount":350000000000}]'
+```
+
+### Example: reading the directory
+
+```bash
+soroban contract invoke \
+  --id $REGISTRY_CONTRACT_ID \
+  --network testnet \
+  -- \
+  list_campaigns
+```
+
+In practice, most integrations read campaign data from the [`GET /campaigns`](/docs/api/campaigns)
+REST endpoint instead of calling `list_campaigns` directly — the API indexes this for you and
+adds derived fields like `raised` and `backer_count` that aren't stored on the registry.
+
+## Events emitted
+
+| Event | Topics | Data | Emitted when |
+|---|---|---|---|
+| `campaign_created` | `["campaign_created", campaign_id]` | `{ campaign_id, contract_id, creator, title, description, goal, deadline, milestones }` | A new campaign contract is successfully deployed |
+
+`milestones` is the full schedule passed into `create_campaign`, emitted as an array of
+`{ title, description, amount }` objects in schedule order (their position in the array is
+their milestone `index`). Emitting the whole schedule here — rather than requiring a
+separate lookup per milestone — lets the [indexer](/docs/api/overview) populate a
+campaign's milestones in one pass.
+
+This is the only event the registry emits — everything that happens after creation
+(contributions, milestone submissions/approvals/rejections, refunds) is emitted by the
+campaign contract instance itself. The indexer watches the registry for `campaign_created`
+and then adds the newly deployed `contract_id` to the set of addresses it watches going forward.
+
+## Security considerations
+
+- **No fund custody.** The registry never holds a balance. Compromise of the registry
+  admin key cannot drain existing campaigns — at most it can pause *new* campaign creation.
+- **Immutable campaign parameters.** `goal`, `deadline`, and the milestone schedule are
+  fixed at creation time and cannot be edited afterward, including by the registry admin.
+  This prevents a creator (or a compromised admin) from moving the goalposts after backers
+  have contributed.
+- **Deterministic campaign IDs.** IDs are derived from the creator address and a
+  monotonic nonce, so they can't collide or be front-run.
+- **Admin scope.** The `set_admin` and `pause_creation` functions are the only
+  privileged operations, and both require `require_auth()` from the current admin. See the
+  [Security](/docs/security) page for the platform-wide auth model.

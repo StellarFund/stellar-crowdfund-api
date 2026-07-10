@@ -1,0 +1,98 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Getting Started"
+  description="What StellarFund is, what you need before you start, and how to back your first campaign in five minutes."
+/>
+
+## What is StellarFund
+
+StellarFund is a crowdfunding platform built entirely on the Stellar network. Campaigns,
+contributions, milestone approvals, and refunds are all on-chain operations handled by a
+small set of Soroban smart contracts — there is no custodial backend holding funds.
+
+The platform has three parts, documented separately:
+
+- **Contracts** — the on-chain source of truth (see [Contracts](/docs/contracts/registry)).
+- **API** — a read-only indexer that watches the contracts and exposes campaign data over
+  REST so you don't have to query Horizon yourself (see [API Reference](/docs/api/overview)).
+- **Web app** — the reference frontend for backing campaigns and managing them as a creator
+  (see [Web App Guide](/docs/web-app)).
+
+<CalloutBox type="note" title="Funds never touch a server">
+  Contributions go straight from a backer's wallet into the campaign's escrow contract.
+  StellarFund's API and web app can read that state, but neither one can move funds —
+  only the contracts, driven by the rules described in the [security model](/docs/security),
+  can do that.
+</CalloutBox>
+
+## Prerequisites
+
+To back a campaign you need:
+
+- A Stellar wallet with the [Freighter](https://www.freighter.app/) browser extension installed.
+- Some testnet or mainnet XLM (or the asset a given campaign accepts) in that wallet.
+
+To build against StellarFund — a bot, a dashboard, a script — you need:
+
+- Node.js 18+ or any HTTP client capable of making a GET request, for the [REST API](/docs/api/overview).
+- The [Soroban CLI](https://developers.stellar.org/docs/tools/developer-tools#soroban-cli) if you
+  plan to call the contracts directly instead of going through the web app.
+
+## Quickstart: back your first campaign in 5 minutes
+
+1. **Install Freighter** and create or import a wallet. Switch its network to **Testnet**.
+2. **Fund the wallet** using [Friendbot](https://friendbot.stellar.org) — testnet XLM is free.
+3. **Open the web app** and connect Freighter (see [Connecting Freighter Wallet](/docs/web-app#connecting-freighter-wallet)).
+4. **Browse campaigns**, or fetch the list yourself:
+
+   ```bash
+   curl https://api.stellarfund.io/campaigns
+   ```
+
+5. **Pick a campaign**, enter a contribution amount, and confirm the transaction in Freighter.
+6. **Verify it landed** by checking your address:
+
+   ```bash
+   curl https://api.stellarfund.io/backers/GABC...YOUR_ADDRESS
+   ```
+
+That's it — your contribution is now held in the campaign's escrow contract until the
+creator completes milestones or the campaign fails and refunds are enabled.
+
+## Network guide: Testnet vs Mainnet
+
+| | Testnet | Mainnet |
+|---|---|---|
+| Purpose | Development, testing, this guide | Real funds, real campaigns |
+| XLM source | [Friendbot](https://friendbot.stellar.org) (free) | Exchanges, on/off ramps |
+| Horizon URL | `https://horizon-testnet.stellar.org` | `https://horizon.stellar.org` |
+| StellarFund API | `https://api-testnet.stellarfund.io` | `https://api.stellarfund.io` |
+| Reset behavior | Testnet is periodically reset by SDF; deployed contracts and campaign history do **not** survive a reset | Permanent |
+
+<CalloutBox type="warning" title="Match your network everywhere">
+  Freighter, the API base URL, and the contract addresses below all need to point at the
+  same network. Mixing testnet contract addresses with the mainnet API (or vice versa)
+  will look like campaigns silently disappearing.
+</CalloutBox>
+
+## Deployed contract addresses
+
+| Contract | Testnet | Mainnet |
+|---|---|---|
+| Registry | `CDEMO...REGISTRYTESTNET` | `CDEMO...REGISTRYMAINNET` |
+| Escrow (template, instantiated per campaign) | `CDEMO...ESCROWTESTNET` | `CDEMO...ESCROWMAINNET` |
+| Milestone (template, instantiated per campaign) | `CDEMO...MILESTONETESTNET` | `CDEMO...MILESTONEMAINNET` |
+
+<CalloutBox type="note">
+  Individual campaign and escrow contract instances are deployed at runtime by the
+  registry — they don't have fixed addresses. Look them up via
+  `GET /campaigns/:id` (see the [Campaigns API](/docs/api/campaigns)) rather than
+  hardcoding one.
+</CalloutBox>
+
+## Next steps
+
+- Understand the on-chain model: start with the [Registry contract](/docs/contracts/registry).
+- Build against campaign data: see the [API Reference](/docs/api/overview).
+- Ship a UI on top of StellarFund: read the [Integration Guide](/docs/integration).

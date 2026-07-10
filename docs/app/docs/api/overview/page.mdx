@@ -1,0 +1,82 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="API Overview"
+  description="A read-only REST index of everything happening on the StellarFund contracts."
+/>
+
+## What this API is
+
+The StellarFund API is a Rust/Axum service that polls [Horizon](https://developers.stellar.org/docs/data/horizon)
+every 10 seconds for transactions touching the [registry contract](/docs/contracts/registry)
+and any campaign contract it has deployed, decodes the Soroban events those transactions
+emit, and keeps an in-memory snapshot of campaign state. It exists so that clients — the
+web app, your own dashboard, a bot — don't need to run their own Horizon-polling indexer
+just to answer "what campaigns exist and how much have they raised."
+
+<CalloutBox type="note" title="Read-only, by design">
+  Nothing in this API can create a campaign, submit a contribution, or approve a milestone.
+  Those are all direct contract calls signed by a wallet — see
+  [Interacting with contracts directly](/docs/integration#how-to-interact-with-contracts-directly).
+  The API only ever reflects state that already exists on-chain.
+</CalloutBox>
+
+## Base URLs
+
+| Network | Base URL |
+|---|---|
+| Testnet | `https://api-testnet.stellarfund.io` |
+| Mainnet | `https://api.stellarfund.io` |
+| Local development | `http://localhost:8080` |
+
+## Authentication
+
+There is none. Every endpoint is a public, unauthenticated `GET`. There is nothing
+sensitive to protect — all of the underlying data is already public on the Stellar ledger.
+
+## Response format
+
+Successful responses are JSON, with a `Content-Type: application/json` header, and no
+wrapping envelope — a list endpoint returns a JSON array directly, a detail endpoint
+returns a JSON object directly.
+
+Numbers that can exceed 2^53 (all token amounts, since they're stored on-chain as `i128`
+stroops) are encoded as **decimal strings**, not JSON numbers, to avoid precision loss in
+JavaScript and other languages with a single floating-point number type. Every field named
+`amount`, `raised`, `goal`, or `total_raised`/`total_contributed` follows this rule.
+
+## Error responses
+
+Errors return a non-2xx status with a JSON body:
+
+```json
+{
+  "error": "campaign 'abc123' not found"
+}
+```
+
+| Status | Meaning |
+|---|---|
+| `404 Not Found` | The campaign ID or backer address in the path doesn't exist in the index |
+
+## Endpoints
+
+| Endpoint | Description |
+|---|---|
+| [`GET /campaigns`](/docs/api/campaigns#get-campaigns) | List all campaigns |
+| [`GET /campaigns/:id`](/docs/api/campaigns#get-campaignsid) | Full detail for one campaign, including milestones |
+| [`GET /campaigns/:id/milestones`](/docs/api/milestones) | A campaign's milestone schedule and status |
+| [`GET /campaigns/:id/contributions`](/docs/api/campaigns#get-campaignsidcontributions) | Every contribution made to a campaign |
+| [`GET /backers/:address`](/docs/api/backers) | Every campaign an address has backed |
+| [`GET /stats`](/docs/api/stats) | Platform-wide totals |
+
+## Known limitations (v1)
+
+- **No pagination.** List endpoints return every matching record. This is fine at
+  StellarFund's current scale but will need cursor-based pagination before it isn't — see
+  [Known limitations](/docs/security#known-limitations) for the tracking note.
+- **No persistence.** State lives in memory and is rebuilt from Horizon on restart; there
+  is a brief window after a deploy where the index is catching back up.
+- **Eventually consistent.** Because polling happens every 10 seconds, the API can lag
+  several seconds behind the chain. If you need the authoritative, immediate state of a
+  single campaign, read it from the [campaign contract](/docs/contracts/campaign) directly.

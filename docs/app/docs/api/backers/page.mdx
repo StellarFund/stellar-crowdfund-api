@@ -1,0 +1,90 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader title="Backers" description="Look up everything a given Stellar address has backed." />
+
+## TypeScript types
+
+```typescript
+interface Contribution {
+  campaign_id: string;
+  backer: string;
+  amount: string;         // stroops, decimal string
+  tx_hash: string;
+  created_at: string;     // ISO 8601
+}
+
+interface BackedCampaign {
+  campaign_id: string;
+  total_contributed: string; // stroops, decimal string — sum across all of this backer's contributions to this campaign
+  contributions: Contribution[];
+}
+
+interface BackerProfile {
+  address: string;
+  total_contributed: string; // stroops, decimal string — sum across every campaign
+  campaigns_backed: number;
+  campaigns: BackedCampaign[];
+}
+```
+
+## `GET /backers/:address`
+
+<ApiEndpoint
+  method="GET"
+  path="/backers/:address"
+  description="Every campaign a Stellar address has contributed to, grouped by campaign. Returns a single BackerProfile object."
+/>
+
+**Query parameters:** none.
+
+```bash
+curl https://api.stellarfund.io/backers/GBACKER7Z3X2Y4W6V8U0T1S2R3Q4P5O6N7M8L9K0J1I2H3G4F5E6D7C8
+```
+
+```json
+{
+  "address": "GBACKER7Z3X2Y4W6V8U0T1S2R3Q4P5O6N7M8L9K0J1I2H3G4F5E6D7C8",
+  "total_contributed": "175000000000",
+  "campaigns_backed": 2,
+  "campaigns": [
+    {
+      "campaign_id": "cmp_8f3a1c",
+      "total_contributed": "100000000000",
+      "contributions": [
+        {
+          "campaign_id": "cmp_8f3a1c",
+          "backer": "GBACKER7Z3X2Y4W6V8U0T1S2R3Q4P5O6N7M8L9K0J1I2H3G4F5E6D7C8",
+          "amount": "100000000000",
+          "tx_hash": "b7c1e4f2a9d3c5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0",
+          "created_at": "2026-06-02T08:15:30Z"
+        }
+      ]
+    },
+    {
+      "campaign_id": "cmp_2b7e91",
+      "total_contributed": "75000000000",
+      "contributions": [
+        {
+          "campaign_id": "cmp_2b7e91",
+          "backer": "GBACKER7Z3X2Y4W6V8U0T1S2R3Q4P5O6N7M8L9K0J1I2H3G4F5E6D7C8",
+          "amount": "75000000000",
+          "tx_hash": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+          "created_at": "2026-05-28T19:41:12Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Errors:**
+
+| Status | Body | Cause |
+|---|---|---|
+| `404` | `{ "error": "no contributions found for address 'GUNUSED...'" }` | The address has not backed any indexed campaign |
+
+<CalloutBox type="note">
+  A `404` here doesn't necessarily mean the address is invalid — it just means the index
+  has no record of a contribution from it. Malformed addresses aren't validated separately;
+  they simply won't match anything and return the same `404`.
+</CalloutBox>

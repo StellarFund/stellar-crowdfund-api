@@ -1,0 +1,159 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Integration Guide"
+  description="Build on top of StellarFund: query campaign data from the API, or transact directly against the contracts."
+/>
+
+## How to query the API from your own project
+
+The [REST API](/docs/api/overview) is the fastest path to campaign data — no Horizon
+polling, no XDR decoding, just JSON over HTTP. It's unauthenticated, so any HTTP client
+works:
+
+```bash
+curl https://api.stellarfund.io/campaigns?  # no query params supported yet, see API overview
+```
+
+For anything beyond a one-off `curl`, use the TypeScript client below rather than
+hand-rolling `fetch` calls throughout your codebase.
+
+## TypeScript code examples
+
+A minimal typed client, using the response shapes documented on each
+[API reference](/docs/api/overview#endpoints) page:
+
+```typescript
+// stellarfund-client.ts
+const BASE_URL = "https://api.stellarfund.io";
+
+export type CampaignStatus = "active" | "funded" | "failed" | "completed" | "cancelled";
+
+export interface CampaignSummary {
+  id: string;
+  contract_id: string;
+  creator: string;
+  title: string;
+  goal: string;
+  raised: string;
+  backer_count: number;
+  status: CampaignStatus;
+  deadline: string;
+  created_at: string;
+}
+
+async function request<T>(path: string): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(`StellarFund API error (${res.status}): ${body.error}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const stellarFund = {
+  listCampaigns: () => request<CampaignSummary[]>("/campaigns"),
+  getCampaign: (id: string) => request(`/campaigns/${id}`),
+  getBacker: (address: string) => request(`/backers/${address}`),
+  getStats: () => request("/stats"),
+};
+```
+
+```typescript
+// usage
+import { stellarFund } from "./stellarfund-client";
+
+const active = (await stellarFund.listCampaigns()).filter((c) => c.status === "active");
+console.log(`${active.length} campaigns currently accepting contributions`);
+```
+
+<CalloutBox type="tip">
+  Amounts are decimal strings, not numbers — see
+  [Response format](/docs/api/overview#response-format). Convert with a `BigInt` or a
+  fixed-point library rather than `Number()`, which silently loses precision above 2^53.
+</CalloutBox>
+
+## How to interact with contracts directly
+
+If your integration needs to write, not just read — creating campaigns, contributing,
+approving milestones — go through the contracts directly; the API is read-only by design
+(see [What this API is](/docs/api/overview#what-this-api-is)).
+
+Using [`@stellar/stellar-sdk`](https://github.com/stellar/js-stellar-sdk):
+
+```typescript
+import {
+  Contract,
+  TransactionBuilder,
+  BASE_FEE,
+  Networks,
+  rpc,
+  nativeToScVal,
+} from "@stellar/stellar-sdk";
+
+const server = new rpc.Server("https://soroban-testnet.stellar.org");
+const registry = new Contract(REGISTRY_CONTRACT_ID);
+
+async function contribute(campaignContractId: string, backerAddress: string, amountStroops: bigint) {
+  const campaign = new Contract(campaignContractId);
+  const account = await server.getAccount(backerAddress);
+
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(
+      campaign.call(
+        "contribute",
+        nativeToScVal(backerAddress, { type: "address" }),
+        nativeToScVal(amountStroops, { type: "i128" }),
+      ),
+    )
+    .setTimeout(30)
+    .build();
+
+  const prepared = await server.prepareTransaction(tx);
+  // sign `prepared` with the backer's key (e.g. via Freighter's signTransaction)
+  // and submit with server.sendTransaction(signedTx)
+  return prepared;
+}
+```
+
+See the [Campaign contract functions](/docs/contracts/campaign#functions) for every
+callable function and its parameters, and the [Registry](/docs/contracts/registry) and
+[Milestone](/docs/contracts/milestone) pages for creation and approval flows respectively.
+
+## Webhook setup for campaign events
+
+<CalloutBox type="warning" title="Not yet available">
+  Outbound webhooks are on the roadmap but not implemented in the v1 API — the indexer
+  currently keeps state in memory only (see [Known limitations](/docs/api/overview#known-limitations-v1))
+  and has no durable store to register webhook subscriptions against. This section
+  documents the recommended interim approach and will be updated with real webhook
+  configuration once that lands.
+</CalloutBox>
+
+Until webhooks ship, poll the API on an interval matching the indexer's own cadence
+(every 10 seconds) and diff against the last snapshot you saw:
+
+```typescript
+import { stellarFund, type CampaignSummary } from "./stellarfund-client";
+
+let lastSeen = new Map<string, CampaignSummary>();
+
+async function pollForChanges(onChange: (c: CampaignSummary) => void) {
+  const campaigns = await stellarFund.listCampaigns();
+  for (const campaign of campaigns) {
+    const prev = lastSeen.get(campaign.id);
+    if (!prev || prev.raised !== campaign.raised || prev.status !== campaign.status) {
+      onChange(campaign);
+    }
+  }
+  lastSeen = new Map(campaigns.map((c) => [c.id, c]));
+}
+
+setInterval(() => pollForChanges((c) => console.log(`${c.title} changed:`, c.status, c.raised)), 10_000);
+```
+
+If you need lower latency than polling can give you, subscribe to Soroban events for the
+specific contract addresses you care about directly via
+[Horizon's SSE stream](https://developers.stellar.org/docs/data/horizon/api-reference/resources/operations/streaming)
+or a [Soroban RPC](https://developers.stellar.org/docs/data/rpc) `getEvents` poll — the
+same approach the [indexer](/docs/api/overview) itself uses internally.

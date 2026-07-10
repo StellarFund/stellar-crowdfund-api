@@ -1,0 +1,90 @@
+import DocHeader from "@/components/DocHeader";
+
+<DocHeader
+  title="Security"
+  description="How authorization works across the StellarFund contracts, what v1 does not protect against, and how to review a campaign before backing it."
+/>
+
+## Auth model across all contracts
+
+Every state-changing contract function requires a `require_auth()` call from the specific
+address that's allowed to perform that action — there is no shared admin key that can act
+on behalf of users, and no function accepts a signature from an arbitrary address.
+
+| Role | Can do | Cannot do |
+|---|---|---|
+| **Backer** | `contribute`, `request_refund` (own contributions only) | Approve/reject milestones, move other backers' funds |
+| **Creator** | `submit_proof` for their own campaign's milestones | Approve their own milestones, change goal/deadline/schedule after creation, withdraw funds outside the milestone-release flow |
+| **Reviewer** (chosen by the creator at campaign creation) | `approve_milestone`, `reject_milestone` for that campaign | Anything on other campaigns, direct fund access |
+| **Registry admin** | `set_admin`, `pause_creation` (blocks *new* campaigns) | Touch any existing campaign's funds, edit a live campaign's parameters |
+| **Anyone (unauthenticated)** | `finalize` (permissionless once the deadline passes) | Everything above |
+
+Three contracts, three narrow trust boundaries:
+
+- The [escrow](/docs/contracts/escrow) only accepts calls from the one campaign contract
+  that deployed it.
+- The [campaign contract](/docs/contracts/campaign) only releases escrow funds through two
+  paths: a reviewer-approved milestone, or a backer's own refund after failure.
+- The [registry](/docs/contracts/registry) never touches funds at all.
+
+See each contract's own **Security considerations** section for the specifics:
+[Registry](/docs/contracts/registry#security-considerations),
+[Campaign](/docs/contracts/campaign#security-considerations),
+[Escrow](/docs/contracts/escrow#security-considerations),
+[Milestone](/docs/contracts/milestone#security-considerations).
+
+## Known limitations
+
+- **Reviewer centralization.** A single reviewer address gates every milestone payout for
+  a campaign. There's no multisig or DAO-vote requirement in v1 — a compromised or
+  unresponsive reviewer can block (but not steal) a campaign's remaining funds. Creators
+  should treat their reviewer choice with the same care as a multisig cosigner.
+- **No partial refunds on milestone rejection.** Rejecting one milestone fails the *entire*
+  campaign and opens refunds for the full remaining balance, not just the disputed
+  milestone's payout. See [Best practices](#best-practices-for-campaign-creators) below for
+  how to size milestones to limit this blast radius.
+- **No on-chain dispute resolution.** If a creator and reviewer disagree about whether
+  proof is sufficient, the contracts have no arbitration mechanism — it's a reject (failing
+  the campaign) or an approve, with no middle ground.
+- **API is eventually consistent and in-memory.** The [indexer](/docs/api/overview) can lag
+  up to ~10 seconds behind the chain and rebuilds its state from scratch on restart. Do not
+  treat API responses as authoritative for anything security-relevant — read the contract
+  state directly for that.
+- **No campaign edit or cancel path (yet).** A creator who made a mistake in the
+  description, or wants to cancel before any funds come in, cannot currently do so — the
+  `cancelled` status exists in the API schema as a reserved value but isn't wired up to any
+  contract function yet.
+
+## Best practices for campaign creators
+
+- **Choose a reviewer you'd trust with a multisig key**, ideally someone with no financial
+  stake in the campaign succeeding.
+- **Size milestones to limit rejection blast radius.** Because rejecting any milestone
+  fails the whole campaign (see [Known limitations](#known-limitations)), prefer several
+  smaller milestones over one or two large ones — a rejection early on returns less capital
+  to backers than a rejection after most of the goal has already been released.
+- **Write milestone descriptions that are objectively checkable.** "Ship v1" is harder for
+  a reviewer to evaluate fairly than "Deploy contract to mainnet at address X and publish
+  the transaction hash."
+- **Set a realistic deadline.** A deadline that's too short risks failing a campaign that
+  would otherwise have succeeded; once set, it cannot be extended.
+- **Don't reuse a reviewer address as the creator address** — the contracts don't block
+  this, but it defeats the purpose of having two roles (see
+  [Milestone contract overview](/docs/contracts/milestone#overview-and-purpose)).
+
+## Audit checklist
+
+Before backing a campaign, or before treating one as trustworthy in your own product:
+
+- [ ] `contract_id` from [`GET /campaigns/:id`](/docs/api/campaigns#get-campaignsid) is a
+      contract address deployed by the known [registry](/docs/getting-started#deployed-contract-addresses)
+      for the network you're on — don't trust a contract ID from an untrusted source.
+- [ ] The milestone schedule's amounts sum to the stated `goal`.
+- [ ] The `deadline` is reasonable relative to the milestone timeline described.
+- [ ] The reviewer address is not the same as the creator address.
+- [ ] For a campaign you're already backing: check `status` via
+      [`GET /campaigns/:id`](/docs/api/campaigns#get-campaignsid) before assuming funds are
+      safe — `failed` means refunds are open, `active`/`funded` means funds are still
+      locked in escrow pending milestone delivery.
+- [ ] If evaluating milestone proof as a reviewer: the linked `proof_uri` content actually
+      substantiates the milestone description, not just a summary claiming it's done.
